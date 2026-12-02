@@ -64,6 +64,7 @@ function main(html, relsText, canon) {
   if (canon !== undefined) {
     if (canon.error) problems.push("- RSNA's canonical graph (used by the Browse, Card and Tree views) could not be loaded: " + canon.error + ".");
     else canon.graph.problems.forEach(function (p) { problems.push("- Canonical graph: " + p + "."); });
+    if (canon.reports === 0) problems.push("- No example reports (`examples/*.report.jsonl`) could be read, so the Report view is empty.");
   }
 
   var counts = "Latest map: " + data.nodes.length + " concepts, " + data.edges.length + " links.";
@@ -75,6 +76,17 @@ function main(html, relsText, canon) {
   finish("ok", "RSNA's map reads correctly", [counts, "", "Focus rules unchanged."]);
 }
 
+// How many example reports the Report view can read
+function countReports() {
+  return fetch(canonical.EXAMPLES_LISTING).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (list) {
+    var names = Array.isArray(list) ? list.map(function (f) { return f.name; }).filter(function (n) { return /\.report\.jsonl$/.test(n); }) : [];
+    if (!names.length) names = canonical.KNOWN_REPORTS;
+    return Promise.all(names.map(function (n) {
+      return download(3, canonical.EXAMPLES + n).then(function (t) { canonical.parseReport(n, t); return 1; }).catch(function () { return 0; });
+    })).then(function (ok) { return ok.reduce(function (a, b) { return a + b; }, 0); });
+  });
+}
+
 // The base graph plus every graph/*.jsonl addition, merged the way the Browse views merge them
 function loadCanonical() {
   return fetch(canonical.LISTING).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (list) {
@@ -82,7 +94,7 @@ function loadCanonical() {
     if (!names.length) names = canonical.KNOWN_ADDITIONS;
     return Promise.all([download(3, canonical.BASE)].concat(names.map(function (n) { return download(3, canonical.ADDITIONS + n); }))).then(function (texts) {
       var graph = canonical.merge(JSON.parse(texts[0]), names.map(function (n, i) { return { name: n, text: texts[i + 1] }; }));
-      return { graph: graph };
+      return countReports().then(function (n) { return { graph: graph, reports: n }; });
     });
   }).catch(function (e) { return { error: e.message }; });
 }
