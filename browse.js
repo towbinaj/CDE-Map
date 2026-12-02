@@ -490,7 +490,12 @@
       return fetch(C.EXAMPLES_LISTING, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (list) {
         var names = Array.isArray(list) ? list.map(function (f) { return f.name; }).filter(function (n) { return /\.report\.jsonl$/.test(n); }) : [];
         if (!names.length) names = C.KNOWN_REPORTS;
-        return Promise.all(names.map(function (n) { return fetchText(C.EXAMPLES + n).then(function (t) { return { name: n, text: t }; }); }));
+        var docs = C.REPORT_DOCUMENTS.map(function (d) {
+          // A document that can't be read is left out rather than failing the whole list
+          return fetchText(d.url).then(function (t) { return { name: d.name, text: t, kind: "document" }; }, function () { return null; });
+        });
+        return Promise.all(names.map(function (n) { return fetchText(C.EXAMPLES + n).then(function (t) { return { name: n, text: t }; }); }).concat(docs))
+          .then(function (files) { return files.filter(Boolean); });
       }).then(function (files) {
         if (cache) cache.put(REPORTS_KEY, new Response(JSON.stringify(files), { headers: { "content-type": "application/json" } })).catch(function () {});
         return files;
@@ -498,13 +503,19 @@
         return (cache ? cache.match(REPORTS_KEY).then(function (r) { return r ? r.json() : null; }) : Promise.resolve(null)).then(function (files) { if (!files) throw err; return files; });
       });
     }).then(function (files) {
-      reports = files.map(function (f) { try { return C.parseReport(f.name, f.text); } catch (e) { return null; } }).filter(Boolean);
+      reports = files.map(function (f) {
+        try { return f.kind === "document" ? C.parseReportDocument(f.name, f.text) : C.parseReport(f.name, f.text); } catch (e) { return null; }
+      }).filter(Boolean);
       return reports;
     }, function (err) { reportsLoading = null; throw err; });
     return reportsLoading;
   }
-  function reportTitle(r) { var t = r.file.replace(/\.report\.jsonl$/, "").replace(/-/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); }
-  function mentions(r, id) { return r.observations.some(function (o) { return o.subject === id; }) || r.context.indexOf(id) !== -1; }
+  function reportTitle(r) { if (r.title) return r.title; var t = r.file.replace(/\.report\.jsonl$/, "").replace(/-/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); }
+  function mentions(r, id) {
+    // A report kept only as text: look for the concept's name in it
+    if (r.kind === "document") { var nm = nameOf(id); return nm.length > 3 && r.plain.toLowerCase().indexOf(nm.toLowerCase()) !== -1; }
+    return r.observations.some(function (o) { return o.subject === id; }) || r.context.indexOf(id) !== -1;
+  }
   // A location may be compound ("pleural space" + "left"); sided RadLex places the map doesn't carry show their code
   // shown with the concept's own anatomic scope instead, e.g. "kidney (exact place: RID29663)"
   function placeLine(loc, subject) {
@@ -550,13 +561,14 @@
       var top = el("div", "bRowTop"); top.appendChild(el("span", "bName", reportTitle(r)));
       if (cur && mentions(r, cur)) top.appendChild(el("span", "bTag", "mentions " + nameOf(cur)));
       b.appendChild(top);
-      b.appendChild(el("div", "bDef", r.text));
-      b.appendChild(el("div", "bMeta", r.observations.length + (r.observations.length === 1 ? " observation" : " observations")));
+      b.appendChild(el("div", "bDef", r.kind === "document" ? r.plain : r.text));
+      b.appendChild(el("div", "bMeta", r.kind === "document" ? "Full report text · phrase-by-phrase view on a separate site" : r.observations.length + (r.observations.length === 1 ? " observation" : " observations")));
       b.addEventListener("click", function () { show({ view: "report", report: r.file }, true); });
       body.appendChild(b);
     });
   }
   function drawReport(body, r, focusObs) {
+    if (r.kind === "document") return drawReportDocument(body, r);
     var head = el("div", "treeTitle"); head.appendChild(el("h2", null, reportTitle(r)));
     head.appendChild(el("div", "matKind", "EXAMPLE REPORT · synthesized, for illustration"));
     body.appendChild(head);
@@ -621,6 +633,33 @@
       r.context.forEach(function (id) { cl.appendChild(mini(id, null)); });
     }
     if (focusObs && cards[focusObs]) setTimeout(function () { flash(cards[focusObs]); }, 50);
+  }
+  // A report published only as text: show it, and point to the interactive page that breaks it down
+  function drawReportDocument(body, r) {
+    var info = C.REPORT_DOCUMENTS.filter(function (d) { return d.name === r.file; })[0] || {};
+    var head = el("div", "treeTitle"); head.appendChild(el("h2", null, r.title));
+    head.appendChild(el("div", "matKind", "EXAMPLE REPORT · synthesized, for illustration"));
+    body.appendChild(head);
+    var note = el("div", "obs docNote");
+    note.appendChild(el("div", null, "This example is published as a document, so its phrases aren't linked to concepts here yet. The interactive two-plane view shows what each sentence records."));
+    var acts = el("div", "docActions");
+    if (info.interactive) { var a = el("a", "btn", "Open the two-plane view"); a.href = info.interactive; a.target = "_blank"; a.rel = "noopener"; acts.appendChild(a); }
+    if (info.page) { var d = el("a", "btn", "Source document"); d.href = info.page; d.target = "_blank"; d.rel = "noopener"; acts.appendChild(d); }
+    note.appendChild(acts);
+    body.appendChild(note);
+    var sec = section(body, "The report");
+    var doc = el("div", "repDoc");
+    r.blocks.forEach(function (bl, i) {
+      if (bl.type === "hr") { if (i && i < r.blocks.length - 1) doc.appendChild(el("hr")); return; }
+      if (bl.type === "h") return doc.appendChild(el("h4", null, bl.text));
+      var p = el("p");
+      bl.lines.forEach(function (line, i) {
+        if (i) p.appendChild(document.createElement("br"));
+        line.forEach(function (part) { p.appendChild(part.bold ? el("b", null, part.text) : document.createTextNode(part.text)); });
+      });
+      doc.appendChild(p);
+    });
+    sec.appendChild(doc);
   }
   function isAbsent(o) { var v = o.values || {}; return Object.keys(v).some(function (k) { return String(v[k]).toLowerCase() === "absent"; }); }
   function flash(box) {

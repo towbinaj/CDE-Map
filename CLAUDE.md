@@ -52,7 +52,8 @@ There is no build step. Serve the folder (`python3 -m http.server`) and drive it
 
 - Anatomy relationship definitions: Alex may upload BioPortal's 2009 "RadLex in OWL" file (https://bioportal.bioontology.org/ontologies/RadLex_OWL, 450 properties). Check whether it defines Part_Of, Branch_Of and the others, and whether the names still match current RadLex. BioPortal is blocked by this environment's network settings.
 - Not built yet: proposing the viewer to RSNA for their docs site.
-- The lung cancer staging example report exists only as a document (`14-lung-staging-demonstration.md`) and as an interactive site (https://lung-staging-two-planes.talkasab.workers.dev, "Open Imaging Data Model"), not as an `examples/*.report.jsonl` file, so the Report view can't show it yet. If one is added, it appears automatically.
+- The lung cancer staging example exists only as a document (`14-lung-staging-demonstration.md`) and as an interactive site (https://lung-staging-two-planes.talkasab.workers.dev, "Open Imaging Data Model"; it sends no CORS headers and has no structured data). Alex chose to show its text live in the Report view (`REPORT_DOCUMENTS` in `canonical.js`, read between `<!-- report:start -->` and `<!-- report:end -->`) with buttons to the two-plane site and the source document, rather than transcribe it. If the project publishes it as `examples/*.report.jsonl`, it appears with phrase links automatically; then drop the document entry.
+- Pull requests merged with `gh api` don't start the push-triggered daily check; the next scheduled run covers the change.
 
 ## Environment
 
