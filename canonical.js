@@ -11,6 +11,11 @@
   // Example reports (examples/*.report.jsonl), the "patient context" drawn in the project's two-plane report pictures
   var EXAMPLES = REPO + "examples/";
   var EXAMPLES_LISTING = "https://api.github.com/repos/RSNA/ACR-RSNA-CDEs/contents/docs/next-gen-schema/examples?ref=next-gen-2026";
+  // Example reports published only as a document (report text between <!-- report:start --> and <!-- report:end -->),
+  // each with the interactive page that breaks it down phrase by phrase
+  var REPORT_DOCUMENTS = [{ name: "14-lung-staging-demonstration.md", url: REPO + "14-lung-staging-demonstration.md",
+    page: "https://github.com/RSNA/ACR-RSNA-CDEs/blob/next-gen-2026/docs/next-gen-schema/14-lung-staging-demonstration.md",
+    interactive: "https://lung-staging-two-planes.talkasab.workers.dev/" }];
   var KNOWN_REPORTS = ["part-solid-nodule.report.jsonl", "pleural-effusion.report.jsonl", "pyelonephritis.report.jsonl"];
   // Used when GitHub's file listing can't be read
   var KNOWN_ADDITIONS = ["concepts.jsonl", "measurements.jsonl", "nodule.jsonl", "pleural-effusion.jsonl", "pyelonephritis.jsonl", "relationships.jsonl"];
@@ -127,11 +132,37 @@
     return r;
   }
 
+  // A report kept in a Markdown document: headings, paragraphs and rules, with **bold** marked; no other markup is read
+  function parseReportDocument(name, md) {
+    var s = String(md || ""), a = s.indexOf("<!-- report:start -->"), b = s.indexOf("<!-- report:end -->");
+    if (a === -1 || b <= a) throw new Error(name + " has no marked report");
+    var title = (/^title:\s*(.+)$/m.exec(s) || [])[1] || name;
+    title = title.replace(/^The\s+/i, "").replace(/\s+Demonstration$/i, "").trim();
+    function inline(text) {
+      return text.split(/(\*\*[^*]+\*\*)/).filter(Boolean).map(function (part) {
+        var m = /^\*\*([^*]+)\*\*$/.exec(part); return m ? { text: m[1], bold: true } : { text: part };
+      });
+    }
+    var blocks = [], para = [];
+    function flush() { if (para.length) { blocks.push({ type: "p", lines: para.map(inline) }); para = []; } }
+    s.slice(a + 21, b).split("\n").forEach(function (line) {
+      var t = line.trim();
+      if (!t) return flush();
+      if (/^-{3,}$/.test(t)) { flush(); blocks.push({ type: "hr" }); return; }
+      if (/^#{1,6}\s/.test(t)) { flush(); blocks.push({ type: "h", text: t.replace(/^#+\s*/, "").replace(/\*\*/g, "") }); return; }
+      para.push(t);
+    });
+    flush();
+    var plain = blocks.map(function (bl) { return bl.text || (bl.lines || []).map(function (l) { return l.map(function (x) { return x.text; }).join(""); }).join(" "); }).join(" ");
+    return { file: name, kind: "document", title: title, blocks: blocks, plain: plain, observations: [], relations: [], context: [] };
+  }
+
   function status(item) { return item ? (item.status || (item.props && item.props.status) || (item.version && item.version.status) || "") : ""; }
 
   var api = {
     BASE: BASE, ADDITIONS: ADDITIONS, LISTING: LISTING, KNOWN_ADDITIONS: KNOWN_ADDITIONS, CLASS_TYPES: CLASS_TYPES,
     EXAMPLES: EXAMPLES, EXAMPLES_LISTING: EXAMPLES_LISTING, KNOWN_REPORTS: KNOWN_REPORTS, parseReport: parseReport,
+    REPORT_DOCUMENTS: REPORT_DOCUMENTS, parseReportDocument: parseReportDocument,
     merge: merge, out: out, inn: inn, isClass: isClass, lineage: lineage, effective: effective, values: values,
     valueOwner: valueOwner, status: status
   };
