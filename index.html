@@ -73,7 +73,7 @@
   /* One switch for every view; it keeps the selected concept. On the map it sits under the top bar, in Browse in the header */
   #viewSwitch { position: fixed; z-index: 5; left: 12px; top: calc(var(--top) + 54px); display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--glass); }
   #viewSwitch.inHead { position: static; }
-  #viewSwitch button { height: 30px; min-width: 52px; padding: 0 12px; border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
+  #viewSwitch button { height: 30px; min-width: 48px; padding: 0 10px; border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
   #viewSwitch button:first-child { border-left: 0; }
   #viewSwitch button[aria-pressed="true"] { background: rgba(124,196,255,.18); color: var(--accent); }
   #viewSwitch button:disabled { color: #4b5263; cursor: default; }
@@ -141,6 +141,20 @@
   .treeSec .matSec h3 { font-size: 10.5px; }
   .treeSec > h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .treeSec .bNote { padding: 0 2px; }
+  .repText { margin: 0 0 6px; font-size: 16px; line-height: 1.7; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255,255,255,.03); }
+  .repMark { color: var(--text); background: rgba(255,255,255,.06); border-bottom: 3px solid; border-radius: 3px; padding: 0 1px; cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .repMark:focus-visible { outline: 2px solid var(--accent); }
+  .repMark.absent { border-bottom-style: dashed; }
+  .obs { padding: 9px 10px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; background: rgba(255,255,255,.03); }
+  .obs.flash { animation: flash 1.4s ease; }
+  @keyframes flash { 0%, 40% { background: rgba(124,196,255,.22); } 100% { background: rgba(255,255,255,.03); } }
+  .obsQuote { font-size: 15px; font-style: italic; margin-bottom: 6px; }
+  .obsSubject { width: 100%; }
+  .obsFacts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin-top: 7px; font-size: 13px; }
+  .obsFact { display: contents; }
+  .obsFact b { color: var(--muted); font-weight: 500; }
+  .obsFact a { color: var(--accent); }
+  .rel2 { font-size: 14px; line-height: 1.45; }
   #status.warn { color: var(--warn); }
   #status.error { color: var(--error); }
 
@@ -225,6 +239,7 @@
   <button id="vMap" type="button" aria-pressed="true" title="3D map">Map</button>
   <button id="vCard" type="button" aria-pressed="false" title="Card of the selected concept">Card</button>
   <button id="vTree" type="button" aria-pressed="false" title="&quot;Is a kind of&quot; outline of the selected concept">Tree</button>
+  <button id="vReport" type="button" aria-pressed="false" title="Example radiology reports and what they record">Report</button>
   <button id="vList" type="button" aria-pressed="false" title="List of all concepts">List</button>
 </div>
 <div id="types" role="group" aria-label="Concept types"></div>
@@ -996,7 +1011,7 @@
   function updateSwitch(view) {
     if (!window.CDEBrowse) { $("viewSwitch").hidden = true; return; }
     var has = !!sharedConcept();
-    [["vMap", "map"], ["vCard", "mat"], ["vTree", "tree"], ["vList", "list"]].forEach(function (b) { $(b[0]).setAttribute("aria-pressed", b[1] === view ? "true" : "false"); });
+    [["vMap", "map"], ["vCard", "mat"], ["vTree", "tree"], ["vReport", "report"], ["vList", "list"]].forEach(function (b) { $(b[0]).setAttribute("aria-pressed", b[1] === view ? "true" : "false"); });
     $("vCard").disabled = !has; $("vTree").disabled = !has;
   }
   function refreshSwitch() { if (!(window.CDEBrowse && CDEBrowse.isOpen())) updateSwitch("map"); }
@@ -1029,6 +1044,7 @@
     $("vMap").addEventListener("click", function () { if (CDEBrowse.isOpen()) CDEBrowse.close(); });
     $("vCard").addEventListener("click", function () { openBrowse("mat"); });
     $("vTree").addEventListener("click", function () { openBrowse("tree"); });
+    $("vReport").addEventListener("click", function () { openBrowse("report"); });
     $("vList").addEventListener("click", function () { openBrowse("list"); });
   }
   updateSwitch("map");

@@ -30,6 +30,7 @@
   var MATCH_WORDS = { closeMatch: " (close)", narrowMatch: " (narrower)", broadMatch: " (broader)", relatedMatch: " (related)" };
 
   var g = null, loading = null, hooks = {}, stack = [], state = null;
+  var reports = null, reportsLoading = null, REPORTS_KEY = "/last-good-reports.json";
   var current = null; // the concept being looked at, shared with the 3D map so switching views keeps it
   var filters = { q: "", type: 0, status: 0 };
   var $ = function (id) { return document.getElementById(id); };
@@ -92,12 +93,13 @@
       return;
     }
     if (state.view === "list") renderList(body);
+    else if (state.view === "report") renderReport(body, next);
     else if (state.view === "tree") renderTree(body, state.id);
     else renderMat(body, state.id);
     if (state.view !== "list") body.scrollTop = 0;
   }
   // view: "list", "mat" (card) or "tree"; id defaults to the current concept
-  function open(view, id) { stack = []; state = null; show({ view: view, id: view === "list" ? null : (id || current) }, false); }
+  function open(view, id) { stack = []; state = null; show({ view: view, id: view === "list" || view === "report" ? null : (id || current) }, false); }
   function close() { $("browse").hidden = true; stack = []; state = null; if (hooks.onClose) hooks.onClose(current); }
   function go(view, id) { show({ view: view, id: id }, true); }
 
@@ -228,6 +230,7 @@
     if (codes.length) card.appendChild(el("div", "matCodes", codes.join(" · ")));
     if (eff) card.appendChild(contextStrip(id, eff));
     body.appendChild(card);
+    usedInReports(card, id);
   }
 
   function elementsSection(eff) {
@@ -474,6 +477,177 @@
     if (id === current) row.classList.add("current");
     box.appendChild(row);
     childrenOf(id).sort(function (a, b) { return nameOf(a).localeCompare(nameOf(b)); }).forEach(function (c) { outline(box, c, depth + 1, seen, current, count); });
+  }
+
+  // ---------- report: how concepts are used in an example radiology report ----------
+  // Two planes, as in the project's report pictures: what this radiologist wrote about this patient (the report and its
+  // observations), pointing down to the shared definitions (each observation's concept opens its card)
+  var RELATION_WORDS = { SUPPORTS: "supports", ASSOCIATED_WITH: "is associated with", EXCEPT: "applies except for", HAS_COMPONENT: "has the component" };
+  function loadReports() {
+    if (reports) return Promise.resolve(reports);
+    if (reportsLoading) return reportsLoading;
+    reportsLoading = openCache().then(function (cache) {
+      return fetch(C.EXAMPLES_LISTING, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (list) {
+        var names = Array.isArray(list) ? list.map(function (f) { return f.name; }).filter(function (n) { return /\.report\.jsonl$/.test(n); }) : [];
+        if (!names.length) names = C.KNOWN_REPORTS;
+        return Promise.all(names.map(function (n) { return fetchText(C.EXAMPLES + n).then(function (t) { return { name: n, text: t }; }); }));
+      }).then(function (files) {
+        if (cache) cache.put(REPORTS_KEY, new Response(JSON.stringify(files), { headers: { "content-type": "application/json" } })).catch(function () {});
+        return files;
+      }).catch(function (err) {
+        return (cache ? cache.match(REPORTS_KEY).then(function (r) { return r ? r.json() : null; }) : Promise.resolve(null)).then(function (files) { if (!files) throw err; return files; });
+      });
+    }).then(function (files) {
+      reports = files.map(function (f) { try { return C.parseReport(f.name, f.text); } catch (e) { return null; } }).filter(Boolean);
+      return reports;
+    }, function (err) { reportsLoading = null; throw err; });
+    return reportsLoading;
+  }
+  function reportTitle(r) { var t = r.file.replace(/\.report\.jsonl$/, "").replace(/-/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); }
+  function mentions(r, id) { return r.observations.some(function (o) { return o.subject === id; }) || r.context.indexOf(id) !== -1; }
+  // A location may be compound ("pleural space" + "left"); sided RadLex places the map doesn't carry show their code
+  // shown with the concept's own anatomic scope instead, e.g. "kidney (exact place: RID29663)"
+  function placeLine(loc, subject) {
+    var line = el("span"), parts = String(loc).split("_");
+    function known(rid) { return node(rid) || (hooks.mapNode && hooks.mapNode(rid)); }
+    var named = parts.filter(known), unnamed = parts.filter(function (r) { return !known(r); });
+    var text = named.map(nameOf);
+    if (!named.length && subject) {
+      var eff = C.effective(g, subject), scope = (eff ? eff.scope.map(function (s) { return s.edge.to; }) : C.out(g, subject, "SCOPED_TO").map(function (e) { return e.to; }));
+      text = scope.map(nameOf);
+    }
+    line.appendChild(document.createTextNode(text.join(", ")));
+    if (unnamed.length) {
+      line.appendChild(document.createTextNode((text.length ? " (" : "(") + (named.length ? "with " : "exact place: ")));
+      unnamed.forEach(function (rid, i) {
+        if (i) line.appendChild(document.createTextNode(", "));
+        var a = el("a", null, rid); a.href = "https://radlex.org/RID/" + rid; a.target = "_blank"; a.rel = "noopener";
+        a.title = "This RadLex place isn't named in the map data; open it on RadLex";
+        line.appendChild(a);
+      });
+      line.appendChild(document.createTextNode(")"));
+    }
+    return line;
+  }
+  function renderReport(body, st) {
+    loadReports().then(function (list) {
+      if (state !== st) return;
+      body.innerHTML = "";
+      var r = st.report && list.filter(function (x) { return x.file === st.report; })[0];
+      if (r) drawReport(body, r, st.obs); else drawReportList(body, list);
+    }, function (e) {
+      if (state !== st) return;
+      body.innerHTML = ""; body.appendChild(el("div", "bNote", "The example reports could not be loaded (" + e.message + "). Check your connection and try again."));
+    });
+    body.appendChild(el("div", "bNote", "Loading the example reports…"));
+  }
+  function drawReportList(body, list) {
+    var head = el("div", "treeTitle"); head.appendChild(el("h2", null, "Example reports")); body.appendChild(head);
+    body.appendChild(el("div", "bNote", "Each example shows a short radiology report, what it records about the patient, and the concepts it points to. Tap one to open it."));
+    var cur = current;
+    list.slice().sort(function (a, b) { return (cur && mentions(b, cur) ? 1 : 0) - (cur && mentions(a, cur) ? 1 : 0) || reportTitle(a).localeCompare(reportTitle(b)); }).forEach(function (r) {
+      var b = el("button", "bRow"); b.type = "button"; b.style.borderLeftColor = "var(--accent)";
+      var top = el("div", "bRowTop"); top.appendChild(el("span", "bName", reportTitle(r)));
+      if (cur && mentions(r, cur)) top.appendChild(el("span", "bTag", "mentions " + nameOf(cur)));
+      b.appendChild(top);
+      b.appendChild(el("div", "bDef", r.text));
+      b.appendChild(el("div", "bMeta", r.observations.length + (r.observations.length === 1 ? " observation" : " observations")));
+      b.addEventListener("click", function () { show({ view: "report", report: r.file }, true); });
+      body.appendChild(b);
+    });
+  }
+  function drawReport(body, r, focusObs) {
+    var head = el("div", "treeTitle"); head.appendChild(el("h2", null, reportTitle(r)));
+    head.appendChild(el("div", "matKind", "EXAMPLE REPORT · synthesized, for illustration"));
+    body.appendChild(head);
+    var byId = {}; r.observations.forEach(function (o) { byId[o.observation] = o; });
+    var cards = {};
+
+    // The report text, each recorded phrase underlined in its concept's colour
+    var sec = section(body, "The report");
+    var text = el("p", "repText"), pos = 0;
+    r.observations.filter(function (o) { return Array.isArray(o.span); }).sort(function (a, b) { return a.span[0] - b.span[0]; }).forEach(function (o) {
+      if (o.span[0] < pos) return; // overlapping phrase: keep the first
+      text.appendChild(document.createTextNode(r.text.slice(pos, o.span[0])));
+      // An inline span (not a button) so long phrases wrap like the rest of the sentence
+      var m = el("span", "repMark" + (isAbsent(o) ? " absent" : ""), r.text.slice(o.span[0], o.span[1]));
+      m.setAttribute("role", "button"); m.tabIndex = 0;
+      m.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flash(cards[o.observation]); } });
+      m.style.borderBottomColor = accent(typeOf(o.subject));
+      m.addEventListener("click", function () { flash(cards[o.observation]); });
+      text.appendChild(m);
+      pos = o.span[1];
+    });
+    text.appendChild(document.createTextNode(r.text.slice(pos)));
+    sec.appendChild(text);
+    sec.appendChild(el("div", "bNote", "Tap an underlined phrase to see what it records. A dashed line means the report says it is absent."));
+
+    // What the report records: one box per observation, pointing to its concept
+    var obsSec = section(body, "What the report records");
+    var list = el("div", "miniList"); obsSec.appendChild(list);
+    r.observations.forEach(function (o) {
+      var box = el("div", "obs"); box.style.borderLeftColor = accent(typeOf(o.subject));
+      box.appendChild(el("div", "obsQuote", "“" + (o.quote || "") + "”"));
+      var subj = mini(o.subject, null); subj.classList.add("obsSubject"); box.appendChild(subj);
+      var facts = el("div", "obsFacts");
+      function fact(label, content) { var f = el("div", "obsFact"); f.appendChild(el("b", null, label)); if (typeof content === "string") f.appendChild(document.createTextNode(content)); else f.appendChild(content); facts.appendChild(f); }
+      if (o.location) fact("Where", placeLine(o.location, o.subject));
+      Object.keys(o.values || {}).forEach(function (de) { fact(nameOf(de), node(o.values[de]) ? nameOf(o.values[de]) : String(o.values[de])); });
+      Object.keys(o.measurements || {}).forEach(function (ms) { var m = o.measurements[ms]; fact(nameOf(ms), m && m.value != null ? m.value + (m.unit ? " " + m.unit : "") : ""); });
+      if (o.confidence) fact("Certainty", "“" + o.confidence + "”");
+      if (o.proposal) fact("Note", o.proposal);
+      box.appendChild(facts);
+      cards[o.observation] = box;
+      list.appendChild(box);
+    });
+
+    // How the observations relate
+    if (r.relations.length) {
+      var relSec = section(body, "How they relate");
+      var rl = el("div", "miniList"); relSec.appendChild(rl);
+      r.relations.forEach(function (x) {
+        var a = byId[x.from], b = byId[x.to];
+        var row = el("div", "obs rel2");
+        row.appendChild(document.createTextNode("“" + (a ? a.quote : x.from) + "” "));
+        row.appendChild(el("b", null, RELATION_WORDS[x.relation] || words(x.relation).toLowerCase()));
+        row.appendChild(document.createTextNode(" “" + (b ? b.quote : x.to) + "”"));
+        if (x.quote) row.appendChild(el("span", "miniProps", " (the report says “" + x.quote + "”)"));
+        rl.appendChild(row);
+      });
+    }
+    if (r.context.length) {
+      var ctx = section(body, "Also referred to");
+      var cl = el("div", "miniList"); ctx.appendChild(cl);
+      r.context.forEach(function (id) { cl.appendChild(mini(id, null)); });
+    }
+    if (focusObs && cards[focusObs]) setTimeout(function () { flash(cards[focusObs]); }, 50);
+  }
+  function isAbsent(o) { var v = o.values || {}; return Object.keys(v).some(function (k) { return String(v[k]).toLowerCase() === "absent"; }); }
+  function flash(box) {
+    if (!box) return;
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+    box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash");
+  }
+  // On a card: the example reports that record this concept
+  function usedInReports(card, id) {
+    loadReports().then(function (list) {
+      var hits = [];
+      list.forEach(function (r) { r.observations.forEach(function (o) { if (o.subject === id) hits.push([r, o]); }); });
+      if (!hits.length || !card.isConnected) return;
+      var sec = el("section", "matSec"); sec.appendChild(el("h3", null, "Used in example reports"));
+      var l = el("div", "miniList"); sec.appendChild(l);
+      hits.forEach(function (h) {
+        var b = el("button", "mini"); b.type = "button"; b.style.borderLeftColor = "var(--accent)";
+        b.appendChild(el("span", "miniName", "“" + h[1].quote + "”"));
+        var vals = Object.keys(h[1].values || {}).map(function (k) { return nameOf(k) + ": " + (node(h[1].values[k]) ? nameOf(h[1].values[k]) : h[1].values[k]); }).join(" · ");
+        b.appendChild(el("span", "miniKind", reportTitle(h[0]).toUpperCase() + " REPORT"));
+        if (vals) b.appendChild(el("span", "miniProps", vals));
+        b.addEventListener("click", function () { show({ view: "report", report: h[0].file, obs: h[1].observation }, true); });
+        l.appendChild(b);
+      });
+      var codes = card.querySelector(".matCodes");
+      card.insertBefore(sec, codes || card.querySelector(".matContext"));
+    }, function () {});
   }
 
   // ---------- wiring ----------

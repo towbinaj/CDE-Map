@@ -8,6 +8,10 @@
   var BASE = REPO + "alpha/graph/definition-graph.json";
   var ADDITIONS = REPO + "graph/";
   var LISTING = "https://api.github.com/repos/RSNA/ACR-RSNA-CDEs/contents/docs/next-gen-schema/graph?ref=next-gen-2026";
+  // Example reports (examples/*.report.jsonl), the "patient context" drawn in the project's two-plane report pictures
+  var EXAMPLES = REPO + "examples/";
+  var EXAMPLES_LISTING = "https://api.github.com/repos/RSNA/ACR-RSNA-CDEs/contents/docs/next-gen-schema/examples?ref=next-gen-2026";
+  var KNOWN_REPORTS = ["part-solid-nodule.report.jsonl", "pleural-effusion.report.jsonl", "pyelonephritis.report.jsonl"];
   // Used when GitHub's file listing can't be read
   var KNOWN_ADDITIONS = ["concepts.jsonl", "measurements.jsonl", "nodule.jsonl", "pleural-effusion.jsonl", "pyelonephritis.jsonl", "relationships.jsonl"];
   var CLASS_TYPES = { FindingClass: 1, Diagnosis: 1, Grouping: 1 };
@@ -107,10 +111,27 @@
       .map(function (e) { return g.nodes[e.to]; }).filter(Boolean);
   }
 
+  // One report file: a "report" line with the text, "observation" lines (a quoted phrase and its span, the concept it
+  // refers to, location, values and measurements), "relation" lines between observations, and optional "context" lines
+  function parseReport(name, text) {
+    var r = { file: name, id: null, text: "", observations: [], relations: [], context: [] };
+    String(text || "").split("\n").forEach(function (line) {
+      if (!line.trim()) return;
+      var o; try { o = JSON.parse(line); } catch (e) { return; }
+      if (o.report) { r.id = o.report; r.text = String(o.text || ""); }
+      else if (o.observation) r.observations.push(o);
+      else if (o.relation) r.relations.push(o);
+      else if (Array.isArray(o.context)) r.context = r.context.concat(o.context);
+    });
+    if (!r.text) throw new Error(name + " has no report text");
+    return r;
+  }
+
   function status(item) { return item ? (item.status || (item.props && item.props.status) || (item.version && item.version.status) || "") : ""; }
 
   var api = {
     BASE: BASE, ADDITIONS: ADDITIONS, LISTING: LISTING, KNOWN_ADDITIONS: KNOWN_ADDITIONS, CLASS_TYPES: CLASS_TYPES,
+    EXAMPLES: EXAMPLES, EXAMPLES_LISTING: EXAMPLES_LISTING, KNOWN_REPORTS: KNOWN_REPORTS, parseReport: parseReport,
     merge: merge, out: out, inn: inn, isClass: isClass, lineage: lineage, effective: effective, values: values,
     valueOwner: valueOwner, status: status
   };
